@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metric Detective</title>
+<style>
+:root { --ink:#1d2433; --soft:#5b6475; --paper:#f4efe4; --card:#fffdf7; --line:#d9d1bf; --red:#b3261e; --blue:#1f4e79; }
+* { box-sizing:border-box }
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
+main { max-width:860px; margin:0 auto; padding:32px 16px 64px }
+h1 { font:700 clamp(30px,6vw,46px)/1.05 Georgia,serif; margin:0 0 8px }
+h2 { font:700 20px Georgia,serif; margin:0 }
+p { margin:0 0 16px; max-width:62ch }
+.bar { display:flex; justify-content:space-between; align-items:baseline; gap:12px; flex-wrap:wrap; margin:24px 0 8px }
+.card { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:16px; margin-bottom:16px }
+svg { width:100%; height:auto; display:block; overflow:visible }
+@media (max-width:600px) { svg text { font-size:24px } }
+.groups { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:16px }
+.groups h3 { font-size:14px; margin:0 0 6px; color:var(--soft); text-transform:capitalize }
+.s { display:grid; grid-template-columns:1fr 64px 64px; width:100%; min-height:44px; align-items:center; text-align:left; font:inherit; color:inherit;
+     background:none; border:1px solid var(--line); border-radius:5px; padding:6px 10px; margin-bottom:6px; cursor:pointer }
+.s span { text-align:right; font-variant-numeric:tabular-nums; font-size:14px }
+.s:hover { border-color:var(--ink) }
+.s[aria-pressed=true] { background:var(--ink); color:#fff; border-color:var(--ink) }
+.key { display:grid; grid-template-columns:1fr 64px 64px; font-size:12px; color:var(--soft); padding:0 11px 4px }
+.key span { text-align:right }
+.actions { display:flex; gap:10px; flex-wrap:wrap }
+.b { font:600 16px system-ui; min-height:44px; padding:8px 18px; border-radius:5px; border:1px solid var(--ink); background:none; color:var(--ink); cursor:pointer }
+.b.main { background:var(--red); border-color:var(--red); color:#fff }
+.b:disabled { opacity:.4; cursor:default }
+button:focus-visible { outline:3px solid var(--blue); outline-offset:2px }
+#verdict p { margin:4px 0 }
+a { color:var(--blue) }
+</style>
+</head>
+<body>
+<main>
+<h1>Orders moved.<br>Who did it?</h1>
+<p>Each case has 28 days of made-up shop data. After day 14, one segment may have lost traffic or conversion. It can be a single value, like <b>mobile</b>, or a pair, like <b>India + mobile</b>. Sometimes nobody did it. Make your accusation, then see what the algorithm said.</p>
+<div class="bar"><h2 id="title"></h2><div id="score" aria-live="polite"></div></div>
+<div class="card"><svg id="chart" viewBox="0 0 800 200" role="img" aria-label="Orders per day, before and after day 14"></svg></div>
+<div class="card"><div class="groups" id="groups"></div></div>
+<div class="actions" id="actions">
+  <button class="b main" id="accuse" disabled>Accuse</button>
+  <button class="b" id="nobody">Nobody did it</button>
+</div>
+<div class="card" id="verdict" aria-live="polite" hidden></div>
+</main>
+<script src="cases.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+const name = s => s.length ? s.join(" + ") : "Nobody";
+const pct = x => { const n = Math.round(x * 100); return (n > 0 ? "+" : n < 0 ? "\u2212" : "") + Math.abs(n) + "%"; };
+let i = 0, you = 0, bot = 0, picked = {};
+
+function chart(daily) {
+  const max = Math.max(...daily) * 1.1, x = d => 40 + d * 740 / 27, y = v => 170 - v / max * 150;
+  const line = (from, to, color) => `<polyline fill="none" stroke="${color}" stroke-width="3" stroke-linejoin="round" points="${daily.slice(from, to).map((v, k) => x(k + from) + "," + y(v)).join(" ")}"/>`;
+  const text = (tx, ty, t, anchor) => `<text x="${tx}" y="${ty}" font-size="14" fill="#5b6475" text-anchor="${anchor}">${t}</text>`;
+  $("chart").innerHTML = `<line x1="40" x2="780" y1="170" y2="170" stroke="#d9d1bf"/><line x1="${x(13.5)}" x2="${x(13.5)}" y1="14" y2="170" stroke="#5b6475" stroke-dasharray="4 4"/>`
+    + line(0, 14, "#1f4e79") + line(14, 28, "#b3261e")
+    + text(34, y(max / 1.1) + 5, Math.max(...daily), "end") + text(34, 175, 0, "end") + text(x(6.5), 192, "before", "middle") + text(x(20.5), 192, "after", "middle");
+}
+
+function draw() {
+  const c = CASES[i];
+  picked = {};
+  $("title").textContent = `Case ${i + 1} of ${CASES.length}`;
+  $("score").textContent = `You ${you} · Detective ${bot}`;
+  $("verdict").hidden = true; $("actions").hidden = false; $("actions").style.display = ""; $("accuse").disabled = true; $("accuse").textContent = "Accuse";
+  chart(c.daily);
+  $("groups").innerHTML = [...new Set(c.rows.map(r => r[0]))].map(d => `<div><h3>${d}</h3><div class="key">Change in<span>traffic</span><span>conv.</span></div>`
+    + c.rows.filter(r => r[0] === d).map(r => `<button class="s" aria-pressed="false" data-d="${d}" data-v="${r[1]}">${r[1]}<span>${pct(r[2])}</span><span>${pct(r[3])}</span></button>`).join("") + "</div>").join("");
+}
+
+$("groups").onclick = e => {
+  const b = e.target.closest(".s");
+  if (!b || !$("verdict").hidden) return;
+  const { d, v } = b.dataset;
+  if (picked[d] === v) delete picked[d];
+  else if (picked[d] || Object.keys(picked).length < 2) picked[d] = v;
+  document.querySelectorAll(".s").forEach(s => s.setAttribute("aria-pressed", picked[s.dataset.d] === s.dataset.v));
+  const chosen = Object.values(picked);
+  $("accuse").disabled = !chosen.length;
+  $("accuse").textContent = chosen.length ? `Accuse ${name(chosen)}` : "Accuse";
+};
+
+function judge(guess) {
+  const c = CASES[i], won = same(guess, c.truth), solved = same(c.answer, c.truth), last = i === CASES.length - 1;
+  you += won; bot += solved;
+  $("score").textContent = `You ${you} · Detective ${bot}`;
+  $("actions").style.display = "none";
+  $("verdict").hidden = false;
+  $("verdict").innerHTML = `<h2>${won ? "Case closed." : "Wrong suspect."}</h2>
+    <p>The truth: <b>${name(c.truth)}</b>${c.motive ? ` lost ${c.motive}` : ""}.</p>
+    <p>You said ${name(guess)}. The detective said ${name(c.answer)}.</p>
+    <button class="b main" id="next">${last ? "Start again" : "Next case"}</button>`;
+  $("next").onclick = () => { if (last) { i = you = bot = 0; } else i++; draw(); scrollTo({ top: 0 }); };
+  $("next").focus();
+}
+$("accuse").onclick = () => judge(Object.values(picked));
+$("nobody").onclick = () => judge([]);
+draw();
+</script>
+</body>
+</html>
