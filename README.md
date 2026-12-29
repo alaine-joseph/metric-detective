@@ -28,6 +28,14 @@ python -m detective 7 --innocent
 python -m detective.evaluate
 ```
 
+## Use your own data
+
+```bash
+python -m detective.csv_input orders.csv
+```
+
+The file needs `period` (`before` or `after`), `sessions` and `orders`. Every other column is treated as a dimension. Use two periods of equal length that cover the same weekdays.
+
 ## How it works
 
 For each suspect, compare two explanations of the "after" period:

@@ -37,13 +37,15 @@ def _totals(case: Case) -> tuple[np.ndarray, ...]:
     )
 
 
-def _scan(before: np.ndarray, after: np.ndarray, exposure: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _scan(
+    before: np.ndarray, after: np.ndarray, exposure: np.ndarray, masks: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     """Score every suspect at once. Returns (evidence, relative change)."""
     # Story A: the "before" picture, scaled so its total matches "after".
     base = before * exposure
     base *= after.sum() / base.sum()
 
-    inside, inside_base = MASKS @ after, MASKS @ base
+    inside, inside_base = masks @ after, masks @ base
     outside, outside_base = after.sum() - inside, base.sum() - inside_base
     ratio_in = (inside + 0.5) / (inside_base + 0.5)
     ratio_out = (outside + 0.5) / (outside_base + 0.5)
@@ -52,25 +54,31 @@ def _scan(before: np.ndarray, after: np.ndarray, exposure: np.ndarray) -> tuple[
     # Real data is noisier than Poisson. Measure how much from what the best story
     # leaves unexplained, and discount the evidence by that factor.
     best = int(np.argmax(gain))
-    fitted = base * np.where(MASKS[best], ratio_in[best], ratio_out[best])
+    fitted = base * np.where(masks[best], ratio_in[best], ratio_out[best])
     noise = max(1.0, float(((after - fitted) ** 2 / np.maximum(fitted, 1)).sum() / (len(after) - 2)))
     return gain / noise, ratio_in / ratio_out - 1
 
 
-def solve(case: Case, threshold: float = 9.0) -> Suspect | None:
-    """Name the culprit, or return None when the evidence would not hold up."""
-    s0, s1, o0, o1 = _totals(case)
-    ones = np.ones_like(s0)
+def solve_totals(
+    totals: tuple[np.ndarray, ...], suspects: list[Segment], masks: np.ndarray, threshold: float = 9.0
+) -> Suspect | None:
+    """Solve from per-leaf totals: sessions before, sessions after, orders before, orders after."""
+    s0, s1, o0, o1 = totals
     candidates = []
     for motive, before, after, exposure in (
-        ("traffic", s0, s1, ones),
+        ("traffic", s0, s1, np.ones_like(s0)),
         ("conversion", o0, o1, s1 / np.maximum(s0, 1)),
     ):
-        gain, change = _scan(before, after, exposure)
+        gain, change = _scan(before, after, exposure, masks)
         i = int(np.argmax(gain))
-        candidates.append(Suspect(SUSPECTS[i], motive, float(change[i]), float(gain[i])))
+        candidates.append(Suspect(suspects[i], motive, float(change[i]), float(gain[i])))
     top = max(candidates, key=lambda s: s.evidence)
     return top if top.evidence >= threshold else None
+
+
+def solve(case: Case, threshold: float = 9.0) -> Suspect | None:
+    """Name the culprit, or return None when the evidence would not hold up."""
+    return solve_totals(_totals(case), SUSPECTS, MASKS, threshold)
 
 
 def naive(case: Case) -> Segment:
