@@ -64,4 +64,6 @@ The suspect whose explanation fits best wins, measured by likelihood ratio. The 
 - **Correlation only.** It finds where the change happened, not why.
 
 ---
+Full explanation of the design, code and tests: [documentation](DOCUMENTATION.md).
+
 Built with [Claude Code](https://claude.com/claude-code).
